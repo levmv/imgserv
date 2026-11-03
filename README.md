@@ -36,5 +36,7 @@ Relative paths resolve from the working directory.
 - S3 `endpoint` is a service URL without the bucket; `region` controls signing.
   Without an endpoint, `ru-central1` selects Yandex; other regions use AWS.
   Credentials use the `[default]` profile in an AWS shared credentials file.
+- `storage.force_path_style: true` uses `https://endpoint/bucket/key`.
+  Defaults to `false`; dotted bucket names always use path-style.
 - S3 caches originals and misses locally; cleanup is automatic.
   Policy constants live in [storage/cache_janitor.go](storage/cache_janitor.go).

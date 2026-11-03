@@ -161,6 +161,7 @@ func TestParseWithOverridesCanTurnS3ConfigIntoOverlay(t *testing.T) {
 			"credentials": `+quote(credentials)+`,
 			"region": "custom-region",
 			"endpoint": "https://storage.example.test",
+			"force_path_style": true,
 			"bucket": "bucket",
 			"max_width": 1200,
 			"max_height": 900
@@ -185,6 +186,9 @@ func TestParseWithOverridesCanTurnS3ConfigIntoOverlay(t *testing.T) {
 	}
 	if cfg.Storage.Endpoint != "https://storage.example.test" {
 		t.Fatalf("got endpoint %q, want it preserved in overlay mode", cfg.Storage.Endpoint)
+	}
+	if !cfg.Storage.ForcePathStyle {
+		t.Fatal("force_path_style must be preserved in overlay mode")
 	}
 	if cfg.Storage.Bucket != "bucket" {
 		t.Fatalf("got bucket %q, want bucket", cfg.Storage.Bucket)
@@ -235,6 +239,9 @@ func TestParseDefaultsStorageTypeToS3(t *testing.T) {
 	}
 	if cfg.Storage.Credentials != filepath.Join(dir, ".aws_credentials") {
 		t.Fatalf("got credentials path %q, want absolute default path", cfg.Storage.Credentials)
+	}
+	if cfg.Storage.ForcePathStyle {
+		t.Fatal("force_path_style must default to false")
 	}
 }
 

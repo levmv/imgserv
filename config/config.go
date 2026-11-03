@@ -21,15 +21,16 @@ type ServerConf struct {
 }
 
 type StorageConf struct {
-	Credentials string `json:"credentials"`
-	Type        string `json:"type"`
-	Region      string `json:"region"`
-	Endpoint    string `json:"endpoint"`
-	Bucket      string `json:"bucket"`
-	CachePath   string `json:"cache_path"`
-	LocalPath   string `json:"local_path"`
-	MaxWidth    int    `json:"max_width"`
-	MaxHeight   int    `json:"max_height"`
+	Credentials    string `json:"credentials"`
+	Type           string `json:"type"`
+	Region         string `json:"region"`
+	Endpoint       string `json:"endpoint"`
+	ForcePathStyle bool   `json:"force_path_style"`
+	Bucket         string `json:"bucket"`
+	CachePath      string `json:"cache_path"`
+	LocalPath      string `json:"local_path"`
+	MaxWidth       int    `json:"max_width"`
+	MaxHeight      int    `json:"max_height"`
 }
 
 type OutputFormat string

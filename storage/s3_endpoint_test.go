@@ -19,11 +19,12 @@ func (f captureS3Request) Do(r *http.Request) (*http.Response, error) { return f
 func TestS3EndpointAndSigning(t *testing.T) {
 	credentials := writeTestS3Credentials(t)
 	for _, test := range []struct {
-		name     string
-		bucket   string
-		region   string
-		endpoint string
-		baseURL  string
+		name           string
+		bucket         string
+		region         string
+		endpoint       string
+		baseURL        string
+		forcePathStyle bool
 	}{
 		{
 			name: "legacy Yandex", bucket: "test-bucket", region: "ru-central1",
@@ -43,11 +44,25 @@ func TestS3EndpointAndSigning(t *testing.T) {
 			endpoint: "https://storage.example.test",
 			baseURL:  "https://test-bucket.storage.example.test",
 		},
+		{
+			name: "forced path-style endpoint", bucket: "test-bucket", region: "ru-central1",
+			endpoint: "https://storage.example.test",
+			baseURL:  "https://storage.example.test/test-bucket", forcePathStyle: true,
+		},
+		{
+			name: "forced path-style legacy Yandex", bucket: "test-bucket", region: "ru-central1",
+			baseURL: "https://storage.yandexcloud.net/test-bucket", forcePathStyle: true,
+		},
+		{
+			name: "forced path-style AWS", bucket: "test-bucket", region: "eu-west-1",
+			baseURL: "https://s3.eu-west-1.amazonaws.com/test-bucket", forcePathStyle: true,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store, err := NewS3Storage(config.StorageConf{
 				Bucket: test.bucket, Credentials: credentials,
 				Region: test.region, Endpoint: test.endpoint,
+				ForcePathStyle: test.forcePathStyle,
 			})
 			if err != nil {
 				t.Fatal(err)

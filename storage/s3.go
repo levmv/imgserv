@@ -60,14 +60,15 @@ func NewS3Storage(storageConf config.StorageConf) (S3Storage, error) {
 		return f, err
 	}
 
+	// Dotted bucket names cannot use the storage wildcard certificate.
+	usePathStyle := storageConf.ForcePathStyle || strings.Contains(storageConf.Bucket, ".")
 	f.client = s3.NewFromConfig(conf, func(options *s3.Options) {
 		if endpoint != "" {
 			options.BaseEndpoint = aws.String(endpoint)
 		}
-		// Dotted bucket names cannot use the storage wildcard certificate.
-		options.UsePathStyle = strings.Contains(storageConf.Bucket, ".")
+		options.UsePathStyle = usePathStyle
 	})
-	log.Printf("Configured S3 storage bucket=%q region=%q endpoint=%q credentials=%q credentials_source=%q", storageConf.Bucket, storageConf.Region, endpoint, storageConf.Credentials, sharedConfig.Credentials.Source)
+	log.Printf("Configured S3 storage bucket=%q region=%q endpoint=%q path_style=%t credentials=%q credentials_source=%q", storageConf.Bucket, storageConf.Region, endpoint, usePathStyle, storageConf.Credentials, sharedConfig.Credentials.Source)
 
 	return f, nil
 }

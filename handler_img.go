@@ -175,6 +175,9 @@ func serveImg(w http.ResponseWriter, r *http.Request) (int, error) {
 		return image.ExportWebp(clampQuality(pms.Quality + cfg.Resizer.WebpQCorrection))
 	}
 	exportJpeg := func() ([]byte, error) {
+		if err := image.Flatten(vips.Color{R: 255, G: 255, B: 255}); err != nil {
+			return nil, err
+		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		return image.ExportJpeg(clampQuality(pms.Quality + cfg.Resizer.JpegQCorrection))
 	}

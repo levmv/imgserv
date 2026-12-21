@@ -130,6 +130,10 @@ func serveShareImg(w http.ResponseWriter, r *http.Request) (int, error) {
 		return 500, err
 	}
 
+	if err := image.Flatten(vips.Color{R: 255, G: 255, B: 255}); err != nil {
+		return 500, err
+	}
+
 	divHor := 14.0
 	divVer := 8.0
 

@@ -2,10 +2,14 @@ package vips
 
 import (
 	"bytes"
+	"compress/zlib"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -121,25 +125,203 @@ func TestStripWithoutAutoRotateDoesNotBakeOrientation(t *testing.T) {
 }
 
 func TestFlattenTransparentPNGThenExport(t *testing.T) {
-	var img Image
-	defer img.Close()
+	tests := []struct {
+		name      string
+		data      []byte
+		wantWidth int
+		wantH     int
+		check     func(t *testing.T, decoded image.Image)
+	}{
+		{
+			name:      "rgba_png",
+			data:      transparentBlocksPNG(t),
+			wantWidth: 48,
+			wantH:     16,
+			check: func(t *testing.T, decoded image.Image) {
+				assertPixelNear(t, decoded, 8, 8, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 3)
+				assertPixelNear(t, decoded, 24, 8, color.RGBA{R: 255, G: 127, B: 127, A: 255}, 8)
+				assertPixelNear(t, decoded, 40, 8, color.RGBA{R: 30, G: 60, B: 90, A: 255}, 6)
+			},
+		},
+		{
+			name:      "paletted_png",
+			data:      transparentPalettedPNG(t),
+			wantWidth: 32,
+			wantH:     16,
+			check: func(t *testing.T, decoded image.Image) {
+				assertPixelNear(t, decoded, 8, 8, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 3)
+				assertPixelNear(t, decoded, 24, 8, color.RGBA{R: 10, G: 120, B: 200, A: 255}, 6)
+			},
+		},
+		{
+			name:      "rgba16_png",
+			data:      transparentNRGBA64PNG(t),
+			wantWidth: 48,
+			wantH:     16,
+			check: func(t *testing.T, decoded image.Image) {
+				assertPixelNear(t, decoded, 8, 8, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 3)
+				assertPixelNear(t, decoded, 24, 8, color.RGBA{R: 255, G: 127, B: 127, A: 255}, 8)
+				assertPixelNear(t, decoded, 40, 8, color.RGBA{R: 30, G: 60, B: 90, A: 255}, 6)
+			},
+		},
+		{
+			name:      "grayscale_alpha_png",
+			data:      transparentGrayAlphaPNG(t),
+			wantWidth: 32,
+			wantH:     16,
+			check: func(t *testing.T, decoded image.Image) {
+				assertPixelNear(t, decoded, 8, 8, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 3)
+				assertPixelNear(t, decoded, 24, 8, color.RGBA{R: 40, G: 40, B: 40, A: 255}, 6)
+			},
+		},
+		{
+			name:      "grayscale16_alpha_png",
+			data:      transparentGray16AlphaPNG(t),
+			wantWidth: 32,
+			wantH:     16,
+			check: func(t *testing.T, decoded image.Image) {
+				assertPixelNear(t, decoded, 8, 8, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 3)
+				assertPixelNear(t, decoded, 24, 8, color.RGBA{R: 40, G: 40, B: 40, A: 255}, 6)
+			},
+		},
+		{
+			name:      "transparent_gif",
+			data:      transparentGIF(t),
+			wantWidth: 32,
+			wantH:     16,
+			check: func(t *testing.T, decoded image.Image) {
+				assertPixelNear(t, decoded, 8, 8, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 3)
+				assertPixelNear(t, decoded, 24, 8, color.RGBA{R: 10, G: 120, B: 200, A: 255}, 6)
+			},
+		},
+		{
+			name:      "transparent_webp",
+			data:      transparentWebP(t),
+			wantWidth: 1,
+			wantH:     1,
+			check: func(t *testing.T, decoded image.Image) {
+				assertPixelNear(t, decoded, 0, 0, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 3)
+			},
+		},
+	}
 
-	if err := img.LoadFromBuffer(transparentPNG(t)); err != nil {
-		t.Fatalf("LoadFromBuffer failed: %v", err)
-	}
-	if err := img.Flatten(Color{R: 255, G: 255, B: 255}); err != nil {
-		t.Fatalf("Flatten failed: %v", err)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var img Image
+			defer img.Close()
 
-	out, err := img.ExportJpeg(90)
-	if err != nil {
-		t.Fatalf("ExportJpeg failed: %v", err)
-	}
+			if err := img.LoadFromBuffer(tt.data); err != nil {
+				t.Fatalf("LoadFromBuffer failed: %v", err)
+			}
+			if err := img.Flatten(Color{R: 255, G: 255, B: 255}); err != nil {
+				t.Fatalf("Flatten failed: %v", err)
+			}
 
-	gotWidth, gotHeight := jpegDimensions(t, out)
-	if gotWidth != 2 || gotHeight != 2 {
-		t.Fatalf("got %dx%d, want 2x2", gotWidth, gotHeight)
+			out, err := img.ExportJpeg(95)
+			if err != nil {
+				t.Fatalf("ExportJpeg failed: %v", err)
+			}
+
+			decoded, format, err := image.Decode(bytes.NewReader(out))
+			if err != nil {
+				t.Fatalf("decode exported jpeg: %v", err)
+			}
+			if format != "jpeg" {
+				t.Fatalf("got exported format %q, want jpeg", format)
+			}
+			if bounds := decoded.Bounds(); bounds.Dx() != tt.wantWidth || bounds.Dy() != tt.wantH {
+				t.Fatalf("got %dx%d, want %dx%d", bounds.Dx(), bounds.Dy(), tt.wantWidth, tt.wantH)
+			}
+			tt.check(t, decoded)
+		})
 	}
+}
+
+func TestFlattenAndEmbedAfterCompositeOnGrayscaleAndCMYK(t *testing.T) {
+	t.Run("grayscale_with_watermark", func(t *testing.T) {
+		var base, wm Image
+		defer base.Close()
+		defer wm.Close()
+
+		if err := base.LoadFromBuffer(grayscaleJPEG(t, 32, 16)); err != nil {
+			t.Fatalf("LoadFromBuffer base failed: %v", err)
+		}
+		if err := wm.LoadFromBuffer(transparentPalettedPNG(t)); err != nil {
+			t.Fatalf("LoadFromBuffer watermark failed: %v", err)
+		}
+		if err := base.Composite(&wm); err != nil {
+			t.Fatalf("Composite failed: %v", err)
+		}
+		if err := base.Flatten(Color{R: 255, G: 255, B: 255}); err != nil {
+			t.Fatalf("Flatten failed: %v", err)
+		}
+		out, err := base.ExportJpeg(95)
+		if err != nil {
+			t.Fatalf("ExportJpeg failed: %v", err)
+		}
+		if w, h := jpegDimensions(t, out); w != 32 || h != 16 {
+			t.Fatalf("got %dx%d, want 32x16", w, h)
+		}
+	})
+
+	t.Run("cmyk_with_watermark_and_embed", func(t *testing.T) {
+		var base, wm Image
+		defer base.Close()
+		defer wm.Close()
+
+		if err := base.LoadFromBuffer(cmykJPEG(t)); err != nil {
+			t.Fatalf("LoadFromBuffer cmyk failed: %v", err)
+		}
+		if err := wm.LoadFromBuffer(transparentPalettedPNG(t)); err != nil {
+			t.Fatalf("LoadFromBuffer watermark failed: %v", err)
+		}
+		if err := base.Composite(&wm); err != nil {
+			t.Fatalf("Composite on CMYK failed: %v", err)
+		}
+		if err := base.Flatten(Color{R: 255, G: 255, B: 255}); err != nil {
+			t.Fatalf("Flatten on CMYK+A failed: %v", err)
+		}
+		if err := base.EmbedBackground(8, 8, 48, 32, Color{R: 255, G: 255, B: 255}); err != nil {
+			t.Fatalf("EmbedBackground on CMYK failed: %v", err)
+		}
+		out, err := base.ExportJpeg(95)
+		if err != nil {
+			t.Fatalf("ExportJpeg on CMYK failed: %v", err)
+		}
+		decoded, _, err := image.Decode(bytes.NewReader(out))
+		if err != nil {
+			t.Fatalf("decode CMYK jpeg: %v", err)
+		}
+		if bounds := decoded.Bounds(); bounds.Dx() != 48 || bounds.Dy() != 32 {
+			t.Fatalf("got %dx%d, want 48x32", bounds.Dx(), bounds.Dy())
+		}
+		// Embedded padding on CMYK must be white, not dark ink.
+		assertPixelNear(t, decoded, 2, 2, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 5)
+	})
+
+	t.Run("rgba16_embed_background_is_white", func(t *testing.T) {
+		var img Image
+		defer img.Close()
+
+		if err := img.LoadFromBuffer(transparentNRGBA64PNG(t)); err != nil {
+			t.Fatalf("LoadFromBuffer failed: %v", err)
+		}
+		if err := img.Flatten(Color{R: 255, G: 255, B: 255}); err != nil {
+			t.Fatalf("Flatten failed: %v", err)
+		}
+		if err := img.EmbedBackground(8, 8, 64, 32, Color{R: 255, G: 255, B: 255}); err != nil {
+			t.Fatalf("EmbedBackground failed: %v", err)
+		}
+		out, err := img.ExportJpeg(95)
+		if err != nil {
+			t.Fatalf("ExportJpeg failed: %v", err)
+		}
+		decoded, _, err := image.Decode(bytes.NewReader(out))
+		if err != nil {
+			t.Fatalf("decode jpeg: %v", err)
+		}
+		assertPixelNear(t, decoded, 2, 2, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 3)
+	})
 }
 
 func TestLoadFromBufferRejectsInvalidImage(t *testing.T) {
@@ -396,6 +578,237 @@ func jpegDimensions(t *testing.T, data []byte) (int, int) {
 		t.Fatalf("got exported format %q, want jpeg", format)
 	}
 	return cfg.Width, cfg.Height
+}
+
+func transparentBlocksPNG(t *testing.T) []byte {
+	t.Helper()
+
+	img := image.NewNRGBA(image.Rect(0, 0, 48, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 0, G: 0, B: 0, A: 0})
+		}
+		for x := 16; x < 32; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 0, B: 0, A: 128})
+		}
+		for x := 32; x < 48; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 30, G: 60, B: 90, A: 255})
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("failed to encode png fixture: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func transparentPalettedPNG(t *testing.T) []byte {
+	t.Helper()
+
+	img := transparentPalettedImage()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("failed to encode paletted png fixture: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func transparentGIF(t *testing.T) []byte {
+	t.Helper()
+
+	img := transparentPalettedImage()
+	var buf bytes.Buffer
+	if err := gif.Encode(&buf, img, nil); err != nil {
+		t.Fatalf("failed to encode gif fixture: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func transparentPalettedImage() *image.Paletted {
+	palette := color.Palette{
+		color.NRGBA{R: 0, G: 0, B: 0, A: 0},
+		color.NRGBA{R: 10, G: 120, B: 200, A: 255},
+	}
+	img := image.NewPaletted(image.Rect(0, 0, 32, 16), palette)
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			img.SetColorIndex(x, y, 0)
+		}
+		for x := 16; x < 32; x++ {
+			img.SetColorIndex(x, y, 1)
+		}
+	}
+	return img
+}
+
+func transparentNRGBA64PNG(t *testing.T) []byte {
+	t.Helper()
+
+	img := image.NewNRGBA64(image.Rect(0, 0, 48, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			img.SetNRGBA64(x, y, color.NRGBA64{R: 0, G: 0, B: 0, A: 0})
+		}
+		for x := 16; x < 32; x++ {
+			img.SetNRGBA64(x, y, color.NRGBA64{R: 0xffff, G: 0, B: 0, A: 0x8000})
+		}
+		for x := 32; x < 48; x++ {
+			img.SetNRGBA64(x, y, color.NRGBA64{R: 30 * 257, G: 60 * 257, B: 90 * 257, A: 0xffff})
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("failed to encode 16-bit png fixture: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func transparentGrayAlphaPNG(t *testing.T) []byte {
+	t.Helper()
+
+	const width, height = 32, 16
+	var raw bytes.Buffer
+	for y := 0; y < height; y++ {
+		raw.WriteByte(0) // filter type None
+		for x := 0; x < width; x++ {
+			if x < 16 {
+				raw.Write([]byte{0, 0})
+			} else {
+				raw.Write([]byte{40, 255})
+			}
+		}
+	}
+
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	if _, err := zw.Write(raw.Bytes()); err != nil {
+		t.Fatalf("compress gray+alpha scanlines: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zlib writer: %v", err)
+	}
+
+	var out bytes.Buffer
+	out.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], width)
+	binary.BigEndian.PutUint32(ihdr[4:8], height)
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 4 // color type: grayscale + alpha
+	writePNGChunk(t, &out, "IHDR", ihdr[:])
+	writePNGChunk(t, &out, "IDAT", compressed.Bytes())
+	writePNGChunk(t, &out, "IEND", nil)
+	return out.Bytes()
+}
+
+func transparentGray16AlphaPNG(t *testing.T) []byte {
+	t.Helper()
+
+	const width, height = 32, 16
+	var raw bytes.Buffer
+	for y := 0; y < height; y++ {
+		raw.WriteByte(0) // filter type None
+		for x := 0; x < width; x++ {
+			if x < 16 {
+				raw.Write([]byte{0, 0, 0, 0})
+			} else {
+				v := uint16(40 * 257)
+				raw.Write([]byte{byte(v >> 8), byte(v), 0xff, 0xff})
+			}
+		}
+	}
+
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	if _, err := zw.Write(raw.Bytes()); err != nil {
+		t.Fatalf("compress gray16+alpha scanlines: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zlib writer: %v", err)
+	}
+
+	var out bytes.Buffer
+	out.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], width)
+	binary.BigEndian.PutUint32(ihdr[4:8], height)
+	ihdr[8] = 16 // bit depth
+	ihdr[9] = 4  // color type: grayscale + alpha
+	writePNGChunk(t, &out, "IHDR", ihdr[:])
+	writePNGChunk(t, &out, "IDAT", compressed.Bytes())
+	writePNGChunk(t, &out, "IEND", nil)
+	return out.Bytes()
+}
+
+func grayscaleJPEG(t *testing.T, width int, height int) []byte {
+	t.Helper()
+
+	img := image.NewGray(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			img.SetGray(x, y, color.Gray{Y: 120})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("encode grayscale jpeg: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func cmykJPEG(t *testing.T) []byte {
+	t.Helper()
+
+	// 32x16 4-band CMYK JPEG (C=200, M=100, Y=50, K=0).
+	raw, err := base64.StdEncoding.DecodeString("/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwACAQEBAQECAQEBAgICAgIEAwICAgIFBAQDBAYFBgYGBQYGBgcJCAYHCQcGBggLCAkKCgoKCgYICwwLCgwJCgoK/8AAFAgAEAAgBEMRAE0RAFkRAEsRAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/aAA4EQwBNAFkASwAAPwD8269sr9NK/fyiiiiiiiiiiiiiiiiiiiiiiiiiiiiv/9k=")
+	if err != nil {
+		t.Fatalf("decode cmyk jpeg fixture: %v", err)
+	}
+	return raw
+}
+
+func writePNGChunk(t *testing.T, buf *bytes.Buffer, chunkType string, data []byte) {
+	t.Helper()
+
+	writeBE(t, buf, uint32(len(data)))
+	buf.WriteString(chunkType)
+	buf.Write(data)
+	crc := crc32.NewIEEE()
+	crc.Write([]byte(chunkType))
+	crc.Write(data)
+	writeBE(t, buf, crc.Sum32())
+}
+
+func transparentWebP(t *testing.T) []byte {
+	t.Helper()
+
+	// 1x1 VP8X+ALPH WebP with a single fully transparent pixel.
+	raw, err := base64.StdEncoding.DecodeString("UklGRkoAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQUxQSAwAAAARBxAR/Q9ERP8DAABWUDggGAAAABQBAJ0BKgEAAQAAAP4AAA3AAP7mtQAAAA==")
+	if err != nil {
+		t.Fatalf("decode webp fixture: %v", err)
+	}
+	return raw
+}
+
+func assertPixelNear(t *testing.T, img image.Image, x, y int, want color.RGBA, tolerance uint8) {
+	t.Helper()
+
+	r, g, b, a := img.At(x, y).RGBA()
+	got := color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)}
+	diff := func(u, v uint8) uint8 {
+		if u > v {
+			return u - v
+		}
+		return v - u
+	}
+	if diff(got.R, want.R) > tolerance || diff(got.G, want.G) > tolerance ||
+		diff(got.B, want.B) > tolerance || diff(got.A, want.A) > tolerance {
+		t.Fatalf("pixel(%d,%d) = %+v, want %+v (±%d)", x, y, got, want, tolerance)
+	}
 }
 
 func writeBE(t *testing.T, buf *bytes.Buffer, value interface{}) {

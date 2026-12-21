@@ -103,19 +103,60 @@ int embed_image(VipsImage *in, VipsImage **out, int left, int top, int width, in
 }
 
 
+static VipsArrayDouble* rgb_to_background(VipsImage *in, int target_bands, double r, double g, double b, double a, int include_alpha) {
+  if (in->Type == VIPS_INTERPRETATION_CMYK && target_bands == 4) {
+    double rf = r / 255.0;
+    double gf = g / 255.0;
+    double bf = b / 255.0;
+    double maxc = rf > gf ? (rf > bf ? rf : bf) : (gf > bf ? gf : bf);
+    double kf = 1.0 - maxc;
+    double cf = 0.0, mf = 0.0, yf = 0.0;
+    if (maxc > 0.0) {
+      cf = (maxc - rf) / maxc;
+      mf = (maxc - gf) / maxc;
+      yf = (maxc - bf) / maxc;
+    }
+    double scale = (in->BandFmt == VIPS_FORMAT_USHORT) ? 65535.0 : 255.0;
+    if (include_alpha) {
+      double bg[5] = {cf * scale, mf * scale, yf * scale, kf * scale, (a / 255.0) * scale};
+      return vips_array_double_new(bg, 5);
+    }
+    double bg[4] = {cf * scale, mf * scale, yf * scale, kf * scale};
+    return vips_array_double_new(bg, 4);
+  }
+
+  double scale = 1.0;
+  if (in->Type == VIPS_INTERPRETATION_RGB16 || in->Type == VIPS_INTERPRETATION_GREY16) {
+    scale = 257.0;
+  } else if (in->Type == VIPS_INTERPRETATION_scRGB) {
+    scale = 1.0 / 255.0;
+  }
+
+  if (target_bands == 3) {
+    if (include_alpha) {
+      double bg[4] = {r * scale, g * scale, b * scale, a * scale};
+      return vips_array_double_new(bg, 4);
+    }
+    double bg[3] = {r * scale, g * scale, b * scale};
+    return vips_array_double_new(bg, 3);
+  }
+
+  double gray = (r == g && g == b) ? (r * scale) : ((0.299 * r + 0.587 * g + 0.114 * b) * scale);
+  if (include_alpha && target_bands == 1) {
+    double bg[2] = {gray, a * scale};
+    return vips_array_double_new(bg, 2);
+  }
+  double bg[1] = {gray};
+  return vips_array_double_new(bg, 1);
+}
+
+
 int embed_image_background(VipsImage *in, VipsImage **out, int left, int top, int width,
                 int height, double r, double g, double b, double a) {
 
-  double background[3] = {r, g, b};
-  double backgroundRGBA[4] = {r, g, b, a};
-
-  VipsArrayDouble *vipsBackground;
-
-  if (in->Bands <= 3) {
-    vipsBackground = vips_array_double_new(background, 3);
-  } else {
-    vipsBackground = vips_array_double_new(backgroundRGBA, 4);
-  }
+  int has_alpha = vips_image_hasalpha(in) ? 1 : 0;
+  int target_bands = has_alpha ? (in->Bands - 1) : in->Bands;
+  VipsArrayDouble *vipsBackground = rgb_to_background(in, target_bands, r, g, b, a, has_alpha);
 
   int code = vips_embed(in, out, left, top, width, height,
     "extend", VIPS_EXTEND_BACKGROUND, "background", vipsBackground, NULL);
@@ -130,8 +171,7 @@ int flatten_image(VipsImage *in, VipsImage **out, double r, double g, double b) 
     if (!vips_image_hasalpha(in))
         return vips_copy(in, out, NULL);
 
-    double background[3] = {r, g, b};
-    VipsArrayDouble *vipsBackground = vips_array_double_new(background, 3);
+    VipsArrayDouble *vipsBackground = rgb_to_background(in, in->Bands - 1, r, g, b, 0, 0);
 
     int code = vips_flatten(in, out, "background", vipsBackground, NULL);
 

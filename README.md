@@ -26,7 +26,8 @@ Relative paths resolve from the working directory.
   defined in [params/params.go](params/params.go). Output defaults to JPEG/WebP
   negotiation; proxy caches must respect `Vary: Accept`.
 - `/upload` accepts raw image bytes; `/upload_file` reads a server-side file.
-  Both normalize orientation, optionally shrink, strip metadata and store JPEG.
+  Both normalize orientation, flatten transparency onto white, optionally
+  shrink, strip metadata and store JPEG.
   `/delete?key=...` removes an original; `/share?key=...&text=...` generates a
   social preview with the configured `sharer` font and logo.
 - The HTTP API assumes trusted callers. Image URL signatures do not protect

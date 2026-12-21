@@ -62,6 +62,9 @@ func resizeExportCycle(input []byte) error {
 	if err := img.AutoRotate(); err != nil {
 		return fmt.Errorf("autorotate: %w", err)
 	}
+	if err := img.Flatten(Color{R: 255, G: 255, B: 255}); err != nil {
+		return fmt.Errorf("flatten: %w", err)
+	}
 	if err := img.Thumbnail(320, 240, InterestingCentre, SizeDown); err != nil {
 		return fmt.Errorf("thumbnail: %w", err)
 	}

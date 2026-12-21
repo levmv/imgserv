@@ -184,6 +184,10 @@ func uploadPhoto(name string, r io.Reader) (*UploadedInfo, error) {
 		return nil, fmt.Errorf("input image is too big %vx%v", image.Width(), image.Height())
 	}
 
+	if err := image.Flatten(vips.Color{R: 255, G: 255, B: 255}); err != nil {
+		return nil, err
+	}
+
 	if err := preprocess(&image); err != nil {
 		return nil, err
 	}
